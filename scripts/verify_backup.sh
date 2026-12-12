@@ -70,6 +70,8 @@ db_user="$(docker exec "$CONTAINER" printenv POSTGRES_USER 2>/dev/null || true)"
 [[ -n "$db_user" ]] || db_user="postgres"
 [[ "$db_user" =~ ^[A-Za-z0-9_]+$ ]] || die "Unexpected database username"
 
+start_seconds=$SECONDS
+
 echo "[1/4] Checking backup checksum..."
 
 [[ -f "$checksum_path" ]] || die "Checksum file is missing"
@@ -131,4 +133,5 @@ echo
 echo "BACKUP RESTORATION VERIFIED"
 echo "Tables checked: ${#tables[@]}"
 echo "Total records:  $total_rows"
+echo "Elapsed:        $((SECONDS - start_seconds)) second(s) (checksum, restore and checks; excludes cleanup)"
 echo "Temporary recovery database will now be removed: $temp_db"
