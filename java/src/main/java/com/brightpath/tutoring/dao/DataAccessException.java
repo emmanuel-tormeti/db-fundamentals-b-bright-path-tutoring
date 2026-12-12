@@ -21,7 +21,7 @@ public class DataAccessException extends RuntimeException {
         this.sqlState = cause.getSQLState();
     }
 
-    /** The PostgreSQL SQLSTATE code of the failure, or null if there was no SQL error. */
+    /** The SQLSTATE of the failure, or null if the exception was not caused by an SQLException or the driver reported none. */
     public String getSqlState() {
         return sqlState;
     }

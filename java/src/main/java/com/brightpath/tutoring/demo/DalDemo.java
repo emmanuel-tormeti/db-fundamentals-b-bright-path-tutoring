@@ -43,7 +43,7 @@ public final class DalDemo {
                 rollback(connection, failure);
             }
 
-            // Safe: the transaction was just rolled back, so nothing can be committed here.
+            // Reached only after a successful demo and rollback: no transaction is open, so this commits nothing.
             connection.setAutoCommit(true);
             int leftover = countDemoGuardians(connection);
             check(leftover == 0, "rollback did not remove the demo guardian");
