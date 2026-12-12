@@ -17,11 +17,16 @@ import java.sql.SQLException;
 import java.sql.Savepoint;
 import java.util.List;
 
+// Console output is this demo's interface; it is demo output, not application logging.
 public final class DalDemo {
 
     // Identity ids are positive, so nothing with this id ever exists.
     private static final long NON_EXISTENT_ID = -1L;
     private static final String DEMO_GUARDIAN_NAME = "DAL Demo Guardian";
+
+    private static final String INSERT_GUARDIAN_SQL =
+            "INSERT INTO guardian (full_name, phone, email) VALUES (?, ?, ?) RETURNING guardian_id";
+    private static final String COUNT_DEMO_GUARDIANS_SQL = "SELECT count(*) FROM guardian WHERE full_name = ?";
 
     private DalDemo() {
     }
@@ -43,7 +48,8 @@ public final class DalDemo {
                 rollback(connection, failure);
             }
 
-            // Reached only after a successful demo and rollback: no transaction is open, so this commits nothing.
+            // Reached only after a successful demo and rollback, so no transaction is open and this commits nothing.
+            // If this call throws, the rollback has already succeeded.
             connection.setAutoCommit(true);
             int leftover = countDemoGuardians(connection);
             check(leftover == 0, "rollback did not remove the demo guardian");
@@ -70,12 +76,13 @@ public final class DalDemo {
 
         System.out.println("\n== Tutor ==");
         Tutor tutor = tutors.create(Tutor.unsaved("DAL Demo Tutor"));
-        System.out.println("create            -> " + tutor);
+        System.out.println("create            -> " + describeTutor(tutor));
 
         Tutor foundTutor = tutors.findById(tutor.tutorId()).orElseThrow();
-        System.out.println("find by id        -> " + foundTutor);
+        System.out.println("find by id        -> " + describeTutor(foundTutor));
         check(foundTutor.equals(tutor), "the tutor read back differs from the one created");
-        System.out.println("find missing id   -> " + tutors.findById(NON_EXISTENT_ID));
+        System.out.println("find missing id   -> "
+                + tutors.findById(NON_EXISTENT_ID).map(DalDemo::describeTutor).orElse("none"));
 
         List<Tutor> allTutors = tutors.findAll();
         System.out.println("list              -> " + allTutors.size() + " tutor(s), new one included: "
@@ -84,17 +91,19 @@ public final class DalDemo {
 
         Tutor renamedTutor = new Tutor(tutor.tutorId(), "DAL Demo Tutor (renamed)");
         check(tutors.update(renamedTutor), "update reported no row changed");
-        System.out.println("update            -> " + tutors.findById(tutor.tutorId()).orElseThrow());
+        System.out.println("update            -> "
+                + describeTutor(tutors.findById(tutor.tutorId()).orElseThrow()));
         System.out.println("update missing id -> " + tutors.update(new Tutor(NON_EXISTENT_ID, "Nobody")));
 
         System.out.println("\n== Student ==");
         Student student = students.create(Student.unsaved(guardianId, "DAL Demo Student"));
-        System.out.println("create            -> " + student);
+        System.out.println("create            -> " + describeStudent(student));
 
         Student foundStudent = students.findById(student.studentId()).orElseThrow();
-        System.out.println("find by id        -> " + foundStudent);
+        System.out.println("find by id        -> " + describeStudent(foundStudent));
         check(foundStudent.equals(student), "the student read back differs from the one created");
-        System.out.println("find missing id   -> " + students.findById(NON_EXISTENT_ID));
+        System.out.println("find missing id   -> "
+                + students.findById(NON_EXISTENT_ID).map(DalDemo::describeStudent).orElse("none"));
 
         List<Student> allStudents = students.findAll();
         System.out.println("list              -> " + allStudents.size() + " student(s), new one included: "
@@ -103,7 +112,8 @@ public final class DalDemo {
 
         Student renamedStudent = new Student(student.studentId(), guardianId, "DAL Demo Student (renamed)");
         check(students.update(renamedStudent), "update reported no row changed");
-        System.out.println("update            -> " + students.findById(student.studentId()).orElseThrow());
+        System.out.println("update            -> "
+                + describeStudent(students.findById(student.studentId()).orElseThrow()));
         System.out.println("update missing id -> "
                 + students.update(new Student(NON_EXISTENT_ID, guardianId, "Nobody")));
 
@@ -140,10 +150,18 @@ public final class DalDemo {
         }
     }
 
-    // Students need a guardian, and there is no GuardianDao.
+    private static String describeTutor(Tutor tutor) {
+        return "#" + tutor.tutorId() + " " + tutor.fullName();
+    }
+
+    private static String describeStudent(Student student) {
+        return "#" + student.studentId() + " " + student.fullName() + " (guardian #" + student.guardianId() + ")";
+    }
+
+    // Guardians are outside the DAL scope (the brief asks for Student and Tutor DAOs), so the demo
+    // creates its one fixture guardian with plain SQL inside the rolled-back transaction.
     private static long insertDemoGuardian(Connection connection) throws SQLException {
-        String sql = "INSERT INTO guardian (full_name, phone, email) VALUES (?, ?, ?) RETURNING guardian_id";
-        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+        try (PreparedStatement ps = connection.prepareStatement(INSERT_GUARDIAN_SQL)) {
             ps.setString(1, DEMO_GUARDIAN_NAME);
             ps.setString(2, "0000000000");
             ps.setString(3, "dal.demo@example.invalid");
@@ -157,7 +175,7 @@ public final class DalDemo {
     }
 
     private static int countDemoGuardians(Connection connection) throws SQLException {
-        try (PreparedStatement ps = connection.prepareStatement("SELECT count(*) FROM guardian WHERE full_name = ?")) {
+        try (PreparedStatement ps = connection.prepareStatement(COUNT_DEMO_GUARDIANS_SQL)) {
             ps.setString(1, DEMO_GUARDIAN_NAME);
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();

@@ -4,9 +4,11 @@ import com.brightpath.tutoring.model.Student;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -16,6 +18,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JdbcStudentDaoTest extends DaoTestSupport {
+
+    private static final BigDecimal TEST_HOURLY_RATE_GHS = new BigDecimal("50.00");
+    private static final LocalDate TEST_RATE_EFFECTIVE_FROM = LocalDate.of(2025, 1, 1);
 
     private StudentDao students;
     private long guardianId;
@@ -116,9 +121,10 @@ class JdbcStudentDaoTest extends DaoTestSupport {
 
     private void insertRate(long studentId) throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement(
-                "INSERT INTO student_rate (student_id, hourly_rate_ghs, effective_from) "
-                        + "VALUES (?, 50.00, DATE '2025-01-01')")) {
+                "INSERT INTO student_rate (student_id, hourly_rate_ghs, effective_from) VALUES (?, ?, ?)")) {
             ps.setLong(1, studentId);
+            ps.setBigDecimal(2, TEST_HOURLY_RATE_GHS);
+            ps.setObject(3, TEST_RATE_EFFECTIVE_FROM);
             ps.executeUpdate();
         }
     }

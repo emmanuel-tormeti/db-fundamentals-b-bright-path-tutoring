@@ -27,6 +27,7 @@ abstract class DaoTestSupport {
         connection.setAutoCommit(false);
     }
 
+    // A failed rollback throws here and fails the test; the connection is closed either way.
     @AfterEach
     void rollbackAndClose() throws SQLException {
         if (connection == null) {

@@ -17,6 +17,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class JdbcTutorDaoTest extends DaoTestSupport {
 
+    private static final String INSERT_SUBJECT_SQL = "INSERT INTO subject (name) VALUES (?) RETURNING subject_id";
+    private static final String INSERT_CANCELLED_SESSION_SQL =
+            "INSERT INTO session (tutor_id, subject_id, session_type, starts_at, ends_at, status) "
+                    + "VALUES (?, ?, 'ONE_TO_ONE', TIMESTAMPTZ '2031-01-01 10:00:00+00', "
+                    + "TIMESTAMPTZ '2031-01-01 11:00:00+00', 'CANCELLED')";
+
     private TutorDao tutors;
 
     @BeforeEach
@@ -87,27 +93,27 @@ class JdbcTutorDaoTest extends DaoTestSupport {
     @Test
     void deleteIsRejectedWhileTutorHasSessions() throws SQLException {
         Tutor created = tutors.create(Tutor.unsaved("Has A Session"));
-        insertSession(created.tutorId());
+        long subjectId = insertSubject("Test Subject");
+        insertCancelledSession(created.tutorId(), subjectId);
 
         assertForeignKeyViolation(() -> tutors.delete(created.tutorId()));
         assertEquals(Optional.of(created), tutors.findById(created.tutorId()));
     }
 
-    // A CANCELLED session needs no participants here: deferred session validation only runs at commit.
-    private void insertSession(long tutorId) throws SQLException {
-        long subjectId;
-        try (PreparedStatement ps = connection.prepareStatement(
-                "INSERT INTO subject (name) VALUES (?) RETURNING subject_id")) {
-            ps.setString(1, "Test Subject");
+    private long insertSubject(String name) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement(INSERT_SUBJECT_SQL)) {
+            ps.setString(1, name);
             try (ResultSet rs = ps.executeQuery()) {
                 assertTrue(rs.next());
-                subjectId = rs.getLong(1);
+                return rs.getLong(1);
             }
         }
-        try (PreparedStatement ps = connection.prepareStatement(
-                "INSERT INTO session (tutor_id, subject_id, session_type, starts_at, ends_at, status) "
-                        + "VALUES (?, ?, 'ONE_TO_ONE', TIMESTAMPTZ '2031-01-01 10:00:00+00', "
-                        + "TIMESTAMPTZ '2031-01-01 11:00:00+00', 'CANCELLED')")) {
+    }
+
+    // The delete restriction does not depend on session status. CANCELLED is used because it needs no
+    // participants here: deferred session validation only runs at commit, and the test never commits.
+    private void insertCancelledSession(long tutorId, long subjectId) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement(INSERT_CANCELLED_SESSION_SQL)) {
             ps.setLong(1, tutorId);
             ps.setLong(2, subjectId);
             ps.executeUpdate();
