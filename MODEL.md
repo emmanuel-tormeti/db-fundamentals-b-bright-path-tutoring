@@ -261,3 +261,62 @@ Deadlocks remain possible across several sessions. The application should retry 
 - **Decision:** Progress notes belong to a session. We assume the session tutor writes them, but the proposed model does not independently record the author's identity. Edits are not audited.
 - **Reasoning:** The brief says tutors write notes after sessions but does not explicitly require author tracking, per-student reporting or edit history.
 - **Impact:** We cannot independently establish who actually authored a note, particularly if a cover tutor writes it. There is no reliable per-student reporting, and a group note may mention several families' children.
+
+## 8. Design rationale
+
+### 8.1 Normalisation and data integrity
+
+The relational model is designed around the principle of keeping each type of business information in its appropriate entity, following Third Normal Form (3NF).
+
+- **Separate entities:** Guardians, students, tutors, subjects, sessions and staff users are stored separately. This avoids repeatedly storing the same descriptive information across multiple records.
+- **Junction tables:** `tutor_subject` resolves the many-to-many relationship between tutors and subjects, while `session_student` resolves the many-to-many relationship between sessions and students.
+- **Rate history:** `student_rate` stores rates as effective-dated records instead of overwriting a student's previous rate. This preserves historical information and allows the applicable rate to be determined for a particular date.
+- **Session participation:** Attendance and the rate charged are stored in `session_student` because different students in the same group session may have different attendance outcomes and charges.
+- **Separate history records:** `session_change` records changes independently of the current session and participation data. This preserves an audit trail without repeatedly adding historical versions of every session attribute to the main session table.
+
+This structure reduces duplication and update anomalies. For example, changing a tutor's name does not require updating every session that tutor has taught.
+
+### 8.2 Modelling sessions and group sessions
+
+The `session` entity represents a scheduled teaching slot, including its tutor, subject, start time, end time and overall status.
+
+The `session_student` junction table records the students participating in that slot. A one-to-one session has one participation record, while a group session has at least two.
+
+This design supports group sessions without introducing a separate group-session table or duplicating scheduling information. Each student retains an individual attendance status and charged rate, allowing different outcomes and charges within the same session.
+
+If group pricing, maximum group sizes or more complex cancellation policies are introduced later, additional business rules or attributes may be needed. The existing relationship structure does not need to be replaced.
+
+### 8.3 Preserving rates and session history
+
+Rates and session changes are treated as historical business records rather than information that can simply be overwritten.
+
+A student's applicable rate is determined using the effective date and the recording information available. The actual charged rate is also retained against the student's session participation.
+
+This distinction is important because a student's rate may change after a session has been booked. Keeping the charged rate means that a later rate correction does not silently change the amount attributed to an earlier attended session.
+
+Rescheduling is represented by creating a replacement session and linking it to the previous session through `rescheduled_from_session_id`. This preserves the original booking and makes it possible to reconstruct the rescheduling chain.
+
+### 8.4 Database-enforced business rules
+
+Important integrity rules are enforced at the database level rather than relying only on application code.
+
+For example, a PostgreSQL exclusion constraint prevents overlapping sessions for the same tutor. A deferred constraint trigger checks student scheduling conflicts and session participation rules.
+
+This approach protects the data even when multiple application requests attempt to make conflicting bookings. It also ensures that the rules apply consistently regardless of which application process accesses the database.
+
+### 8.5 Relational database versus document storage for progress notes
+
+PostgreSQL is recommended for progress notes in this system.
+
+Although notes are free-form text and may vary in length and content, that does not by itself require a document database. A relational `progress_note` table can store the note body as text and associate each note with its session through a foreign key.
+
+Keeping notes in PostgreSQL provides several advantages:
+
+- Notes remain linked to valid sessions through referential integrity.
+- Session and note information can be retrieved together using SQL joins.
+- Notes are included in the same database backup and recovery process.
+- The system can store varying note lengths without requiring a fixed structure for the note body.
+
+A document database could become useful if notes later require complex, independently evolving structured content or specialised document-oriented querying. Those requirements are not established by the current brief.
+
+For the present system, a relational database provides the stronger fit because scheduling, attendance, billing and historical records depend heavily on relationships and transactional consistency, while progress notes can remain flexible text within that relational structure.
