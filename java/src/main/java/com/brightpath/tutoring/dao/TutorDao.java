@@ -21,7 +21,7 @@ public interface TutorDao {
     /** Returns the tutor with this id, or empty if there is none. */
     Optional<Tutor> findById(long tutorId);
 
-    /** Returns all tutors ordered by id. */
+    /** Returns all tutors ordered by id. There is no pagination, so use it only where the full list is wanted. */
     List<Tutor> findAll();
 
     /**

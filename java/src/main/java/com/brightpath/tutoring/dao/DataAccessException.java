@@ -11,6 +11,10 @@ public class DataAccessException extends RuntimeException {
 
     private final String sqlState;
 
+    /**
+     * For failures with no SQLException behind them, such as an insert that returned no generated id.
+     * {@link #getSqlState()} is null for these.
+     */
     public DataAccessException(String message) {
         super(message);
         this.sqlState = null;

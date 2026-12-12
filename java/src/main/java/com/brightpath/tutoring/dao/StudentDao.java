@@ -22,7 +22,7 @@ public interface StudentDao {
     /** Returns the student with this id, or empty if there is none. */
     Optional<Student> findById(long studentId);
 
-    /** Returns all students ordered by id. */
+    /** Returns all students ordered by id. There is no pagination, so use it only where the full list is wanted. */
     List<Student> findAll();
 
     /**

@@ -29,6 +29,7 @@ public final class ConnectionFactory {
     static final String KEY_PORT = "BRIGHT_PATH_DB_PORT";
     static final String KEY_TEST_DATABASE = "BRIGHT_PATH_TEST_DB";
 
+    // The default port must match the host port published in compose.yaml.
     private static final String DEFAULT_HOST = "127.0.0.1";
     private static final int DEFAULT_PORT = 5433;
     private static final String DEFAULT_TEST_DATABASE = "bright_path_tutoring_test";
@@ -56,6 +57,8 @@ public final class ConnectionFactory {
         this.password = password;
     }
 
+    // .env is found by searching upward from the working directory for compose.yaml, so run from inside
+    // the project; otherwise export the variables or set BRIGHT_PATH_ENV_FILE.
     public static ConnectionFactory fromEnvironment() {
         return load(System.getenv(), Path.of(System.getProperty("user.dir")));
     }
@@ -83,6 +86,8 @@ public final class ConnectionFactory {
             throw new IllegalStateException(KEY_TEST_DATABASE + " must not name the main database");
         }
 
+        // Starts on the main database: "database" is where connections go, "mainDatabase" is the
+        // configured main one that DatabaseGuard compares against.
         return new ConnectionFactory(host, port, mainDatabase, mainDatabase, testDatabase, user, password);
     }
 
@@ -203,7 +208,8 @@ public final class ConnectionFactory {
         String value = setting(environment, file, key);
         if (value == null) {
             throw new IllegalStateException(key + " is not set. Provide it as an environment variable or in the"
-                    + " .env file in the repository root (the directory containing " + COMPOSE_FILE_NAME + ").");
+                    + " .env file in the repository root (the directory containing " + COMPOSE_FILE_NAME
+                    + ", searched for upward from the working directory), or set " + KEY_ENV_FILE + ".");
         }
         return value;
     }
