@@ -17,9 +17,9 @@ A PostgreSQL database system for managing tutoring sessions, student attendance,
 
 - PostgreSQL 17
 - Docker and Docker Compose
-- Java 17+
-- JDBC and Maven
-- JUnit 6
+- Java 17+ (built with release 17 on JDK 21)
+- JDBC (PostgreSQL JDBC driver 42.7.15) and Maven
+- JUnit 6 (6.1.3, through the JUnit BOM)
 
 ## Getting started
 
@@ -49,7 +49,7 @@ The database container is named `bright-path-postgres` and is exposed on port `5
 
 ### 3. Create the database schema
 
-Apply the SQL files in order:
+Apply the schema files in order. `001` to `006` create the schema and staging tables only; the data import (`007_import.sql`) and the business queries (`008_business_queries.sql`) are not part of this loop and are run later:
 
 ```bash
 for f in sql/00[1-6]_*.sql; do
@@ -106,7 +106,11 @@ Run the demonstration:
 mvn exec:java
 ```
 
-The Java demo and integration tests use the dedicated test database, not the main database.
+The main class (`com.brightpath.tutoring.demo.DalDemo`) is configured in `java/pom.xml`, so no extra arguments are needed. The demo prints its progress to the console; this is demo output, not application logging.
+
+The Java demo and integration tests use the dedicated test database, not the main database. `DatabaseGuard` checks that the connected database name ends in `_test` and differs from the main database. It protects against accidental misconfiguration only; it is not a security boundary.
+
+Run Maven from inside the project. Connection settings are read from the environment first, then from the `.env` file, which is found by searching upward from the working directory for `compose.yaml` (or set `BRIGHT_PATH_ENV_FILE`).
 
 ## Backup and recovery
 
@@ -122,7 +126,31 @@ Verify a backup by restoring it into a temporary database:
 scripts/verify_backup.sh backups/<backup-file>.dump
 ```
 
-Backups include SHA-256 checksums and use a default seven-day retention period. Override the retention period with `BACKUP_RETENTION_DAYS`.
+Backups include SHA-256 checksums. After each successful backup, backups older than 7 days are removed. Set a different period with `BACKUP_RETENTION_DAYS`, for example `BACKUP_RETENTION_DAYS=14 scripts/backup_database.sh`. Age comes from the timestamp in the file name. Only backups with a matching, valid checksum are deleted, and the newest valid backup is never deleted. Files with a missing or failing checksum are never deleted automatically; the script warns about them so they can be reviewed by hand.
+
+### Restore
+
+Restore into a new database, check it, and only then decide how to switch over. Choose a name that does not exist yet:
+
+```bash
+docker exec bright-path-postgres createdb -U postgres bright_path_tutoring_restored
+docker cp backups/<backup-file>.dump bright-path-postgres:/tmp/restore.dump
+docker exec bright-path-postgres pg_restore -U postgres -d bright_path_tutoring_restored --exit-on-error /tmp/restore.dump
+docker exec bright-path-postgres rm -f /tmp/restore.dump
+```
+
+To replace the live database, stop anything using it and rename the old one (`ALTER DATABASE ... RENAME TO ...`) instead of dropping it.
+
+### Recovery targets
+
+These are targets for a small single-machine project, not measured guarantees.
+
+| Measure | Target | Notes |
+|---|---|---|
+| RPO (data that could be lost) | Up to 24 hours | Equals the time since the last backup. No scheduler is configured, so this holds only if a backup is run at least daily. |
+| RTO (time to be running again) | About 30 minutes | Mostly human steps. `scripts/verify_backup.sh` prints how long a full verification, including a restore, takes on this machine; use that figure to refine the target. |
+
+Backups live on the same machine as the database, so they do not protect against loss of that machine. Copy them elsewhere for real protection.
 
 ## Additional Improvement: Backup and Recovery Verification
 
