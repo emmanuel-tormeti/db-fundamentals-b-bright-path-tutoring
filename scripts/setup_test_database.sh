@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # Creates and verifies the disposable test database. Never touches the main database.
+# Configuration (the env file is parsed, never executed):
+#   POSTGRES_DB, POSTGRES_USER  required; read only from the env file so they match the container
+#   BRIGHT_PATH_TEST_DB         environment variable, then env file, default bright_path_tutoring_test
+#   BRIGHT_PATH_ENV_FILE        optional, alternative path to the env file
 # Usage: scripts/setup_test_database.sh [--reset]
 set -euo pipefail
 
-readonly CONTAINER="bright-path-postgres"
-readonly DB_USER="postgres"
-readonly MAIN_DB="bright_path_tutoring"
-readonly TEST_DB="bright_path_tutoring_test"
+readonly COMPOSE_SERVICE="db"
+readonly DEFAULT_TEST_DB="bright_path_tutoring_test"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname -- "$SCRIPT_DIR")"
 readonly SQL_DIR="$PROJECT_ROOT/sql"
+readonly COMPOSE_FILE="$PROJECT_ROOT/compose.yaml"
+readonly ENV_FILE="${BRIGHT_PATH_ENV_FILE:-$PROJECT_ROOT/.env}"
 
 readonly -a MIGRATIONS=(
     001_extensions.sql
@@ -63,15 +67,52 @@ SELECT e.kind || ': ' || e.name
        END
  ORDER BY 1"
 
+readonly ENV_LINE_RE='^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=(.*)$'
+readonly DOUBLE_QUOTED_RE='^"(.*)"$'
+readonly SINGLE_QUOTED_RE="^'(.*)'\$"
+
 usage() {
     echo "Usage: scripts/setup_test_database.sh [--reset]"
-    echo "  (no option)  create $TEST_DB and apply sql/001-005, or verify it if it already exists"
-    echo "  --reset      drop and rebuild $TEST_DB only"
+    echo "  (no option)  create the test database and apply sql/001-005, or verify it if it already exists"
+    echo "  --reset      drop and rebuild the test database only"
+    echo "The test database is BRIGHT_PATH_TEST_DB (default $DEFAULT_TEST_DB)."
 }
 
 die() {
     echo "ERROR: $*" >&2
     exit 1
+}
+
+# Prints the last value assigned to the given key in the env file. Nothing in the file is executed.
+env_file_value() {
+    local wanted="$1" line key value result=""
+    [[ -r "$ENV_FILE" ]] || return 0
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        line="${line#$'\xEF\xBB\xBF'}"
+        [[ "$line" =~ $ENV_LINE_RE ]] || continue
+        key="${BASH_REMATCH[2]}"
+        [[ "$key" == "$wanted" ]] || continue
+        value="${BASH_REMATCH[3]}"
+        value="${value#"${value%%[![:space:]]*}"}"
+        value="${value%"${value##*[![:space:]]}"}"
+        if [[ "$value" =~ $DOUBLE_QUOTED_RE || "$value" =~ $SINGLE_QUOTED_RE ]]; then
+            value="${BASH_REMATCH[1]}"
+        fi
+        result="$value"
+    done < "$ENV_FILE"
+    printf '%s' "$result"
+}
+
+# A non-empty environment variable wins over the env file; the default applies if neither is set.
+setting() {
+    local name="$1" default="$2" value
+    if [[ -n "${!name:-}" ]]; then
+        value="${!name}"
+    else
+        value="$(env_file_value "$name")"
+    fi
+    printf '%s' "${value:-$default}"
 }
 
 psql_admin() {
@@ -101,16 +142,38 @@ for arg in "$@"; do
     esac
 done
 
-[[ "$TEST_DB" =~ ^[a-z0-9_]+_test$ ]] || die "test database name must be lowercase letters, digits and underscores, ending in _test"
-[[ "$TEST_DB" != "$MAIN_DB" ]] || die "the test database must not be the main database"
+DB_USER="$(env_file_value POSTGRES_USER)"
+MAIN_DB="$(env_file_value POSTGRES_DB)"
+TEST_DB="$(setting BRIGHT_PATH_TEST_DB "$DEFAULT_TEST_DB")"
+readonly DB_USER MAIN_DB TEST_DB
+
+[[ -n "$DB_USER" ]] || die "POSTGRES_USER is not set in the env file"
+[[ -n "$MAIN_DB" ]] || die "POSTGRES_DB is not set in the env file"
+[[ "$DB_USER" =~ ^[A-Za-z0-9_]+$ ]] || die "POSTGRES_USER may contain only letters, digits and underscores"
+[[ "$MAIN_DB" =~ ^[A-Za-z0-9_]+$ ]] || die "POSTGRES_DB may contain only letters, digits and underscores"
+[[ "$TEST_DB" =~ ^[a-z0-9_]+_test$ ]] || die "BRIGHT_PATH_TEST_DB must be lowercase letters, digits and underscores, ending in _test"
+(( ${#TEST_DB} <= 63 )) || die "BRIGHT_PATH_TEST_DB must be at most 63 characters"
+[[ "${TEST_DB,,}" != "${MAIN_DB,,}" ]] || die "the test database must not be the main database"
 
 command -v docker >/dev/null || die "docker is not installed or not on PATH"
-[[ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)" == "true" ]] \
-    || die "container '$CONTAINER' is not running"
+docker compose version >/dev/null 2>&1 || die "the docker compose plugin is not available"
+[[ -r "$COMPOSE_FILE" ]] || die "compose file not readable: compose.yaml"
+
+container_id="$(docker compose --project-directory "$PROJECT_ROOT" -f "$COMPOSE_FILE" ps -q "$COMPOSE_SERVICE")" \
+    || die "could not query Docker Compose for the '$COMPOSE_SERVICE' service"
+[[ -n "$container_id" ]] || die "no running container for the '$COMPOSE_SERVICE' service; start it with: docker compose up -d"
+[[ "$container_id" != *$'\n'* ]] || die "more than one container matches the '$COMPOSE_SERVICE' service"
+[[ "$(docker inspect -f '{{.State.Running}}' "$container_id" 2>/dev/null || true)" == "true" ]] \
+    || die "the '$COMPOSE_SERVICE' container is not running"
+container_name="$(docker inspect -f '{{.Name}}' "$container_id")" || die "could not inspect the '$COMPOSE_SERVICE' container"
+CONTAINER="$container_id"
+readonly CONTAINER
+echo "Container: ${container_name#/} (service '$COMPOSE_SERVICE')  Test database: $TEST_DB"
+
 for f in "${MIGRATIONS[@]}"; do
     [[ -r "$SQL_DIR/$f" ]] || die "migration file not readable: sql/$f"
 done
-psql_admin -tAc "SELECT 1" >/dev/null || die "cannot connect to PostgreSQL in container '$CONTAINER'"
+psql_admin -tAc "SELECT 1" >/dev/null || die "cannot connect to PostgreSQL in the '$COMPOSE_SERVICE' container"
 
 if [[ "$reset" == true ]]; then
     echo "Dropping $TEST_DB (if it exists)..."
